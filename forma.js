@@ -1,3 +1,4 @@
+import {STLLoader} from 'three/addons/loaders/STLLoader.js'
 import * as T from 'three'
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js'
 import {TransformControls} from 'three/addons/controls/TransformControls.js'
@@ -30,12 +31,16 @@ function example(){
 function valid(parts){
  if(!Array.isArray(parts)||parts.length>150)throw Error('Use up to 150 features.')
  return parts.map((v,i)=>{
- if(!['box','cylinder','sphere','sketch','revolve'].includes(v.type))throw Error('Unknown feature type.')
+ if(!['box','cylinder','sphere','sketch','revolve','mesh'].includes(v.type))throw Error('Unknown feature type.')
  const p=part(v.type,String(v.name||'Part '+(i+1)).slice(0,65))
  for(let k of ['x','y','z','w','d','h','rx','ry','rz','radius']){
  let n=v[k]??p[k];if(!Number.isFinite(n)||Math.abs(n)>10000||(['w','d','h'].includes(k)&&n<0.05))throw Error('Use positive dimensions and finite coordinates.')
  p[k]=n}
  p.color=/^#[a-f0-9]{6}$/i.test(v.color)?v.color:orange;p.hidden=!!v.hidden;p.cut=!!v.cut
+ if(p.type==='mesh'){
+ if(typeof v.stl!=='string'||v.stl.length>24000000)throw Error('Missing or oversized mesh.')
+ p.stl=v.stl;p.cut=false
+ }
  if(['sketch','revolve'].includes(p.type)){
  if(!Array.isArray(v.points)||v.points.length<3||v.points.length>80||!v.points.every(a=>Array.isArray(a)&&a.length===2&&a.every(x=>Number.isFinite(x)&&Math.abs(x)<10000)))throw Error('Use 3–80 [x,y] profile points.')
  p.points=clone(v.points)
@@ -89,15 +94,27 @@ function fit(v=[1,-1.5,1.14]){
  orbit.target.copy(center);camera.position.copy(center).add(new T.Vector3(...v).normalize().multiplyScalar(40000));camera.zoom=1;orbit.update();size()
 }
 function clear(group){for(let m of [...group.children]){m.geometry.dispose();m.material.dispose();group.remove(m)}}
+function meshGeo(p){
+ const bytes=Uint8Array.from(atob(p.stl),c=>c.charCodeAt(0))
+ const v=new DataView(bytes.buffer)
+ if(bytes.length<134||84+50*v.getUint32(80,true)!==bytes.length)throw Error('Use a binary STL.')
+ const g=new STLLoader().parse(bytes.buffer)
+ g.center();g.computeVertexNormals()
+ g.applyMatrix4(new T.Matrix4().makeRotationFromEuler(new T.Euler(radians(p.rx),radians(p.ry),radians(p.rz),'ZYX')))
+ g.translate(p.x,p.y,p.z);return g
+}
+function bodyGeometry(o){return o.mesh?meshGeo(parts[o.i]):geometry(o.s)}
 function build(){
  let list=[]
  parts.forEach((p,i)=>{
  if(p.hidden)return
+ if(p.type==='mesh'){list.push({mesh:true,i});return}
  let s=solid(p)
  if(!p.cut)list.push({s,i})
  else{
  let [a,b]=cad.measurements.measureBoundingBox(s)
  for(let o of list){
+ if(o.mesh)continue
  let [c,d]=cad.measurements.measureBoundingBox(o.s)
  if(a.every((x,j)=>x<d[j]&&b[j]>c[j]))o.s=B.subtract(o.s,s)
  }
@@ -105,11 +122,11 @@ function build(){
  })
  let meshes=[]
  for(let o of list){
- if(!G.geom3.toPolygons(o.s).length)continue
- let p=parts[o.i],mesh=new T.Mesh(geometry(o.s),new T.MeshStandardMaterial({color:p.color,roughness:.55,metalness:.12,wireframe:wire,side:T.DoubleSide}))
+ if(!o.mesh&&!G.geom3.toPolygons(o.s).length)continue
+ let p=parts[o.i],mesh=new T.Mesh(bodyGeometry(o),new T.MeshStandardMaterial({color:p.color,roughness:.55,metalness:.12,wireframe:wire,side:T.DoubleSide}))
  mesh.userData.index=o.i;meshes.push(mesh)
  }
- clear(objects);if(meshes.length)objects.add(...meshes);solids=list.filter(o=>G.geom3.toPolygons(o.s).length)
+ clear(objects);if(meshes.length)objects.add(...meshes);solids=list.filter(o=>o.mesh||G.geom3.toPolygons(o.s).length)
  grid.visible=!home;refresh()
 }
 function refresh(){
@@ -156,6 +173,7 @@ function save(){
  revision=uuid();if(home)return
  let doc={...design,parts,updated:Date.now()}
  try{localStorage.setItem('forma/'+owner+'/'+design.id,JSON.stringify(doc));$('saved').textContent='Saved locally'}catch{$('saved').textContent='Local save failed'}
+ if(parts.some(p=>p.type==='mesh')){if($('saved').textContent==='Local save failed')notify('Export Forma JSON to keep this large model.');return}
  if(owner){if(job&&job.id!==design.id)flush();job={user:owner,...design,project:{parts:clone(parts)}};timer=setTimeout(flush,1200)}
 }
 document.onvisibilitychange=()=>{if(document.hidden)flush();else check()}
@@ -215,13 +233,14 @@ function ui(){
  i.value=p[k];i.onchange=()=>change(arr=>arr[selected][k]=type==='number'?+i.value:i.value);l.append(i);a.append(l)
  }
  field('name','Name','text');field('color','Finish','color')
- button(a,p.cut?'− Cut':'＋ Solid',()=>change(a=>a[selected].cut=!p.cut),'dark')
+ if(p.type!=='mesh')button(a,p.cut?'− Cut':'＋ Solid',()=>change(a=>a[selected].cut=!p.cut),'dark')
  button(a,p.hidden?'Show':'Hide',()=>change(a=>a[selected].hidden=!p.hidden))
  if(p.cut)a.append(el('p','Subtracts from preceding visible solids.'))
  a.append(el('h4','Dimensions'))
  if(p.type==='box'){field('w','Width');field('d','Depth');field('radius','Round')}
  if(['sphere','cylinder'].includes(p.type))field('w','Diameter')
- if(!['sphere','revolve'].includes(p.type))field('h','Height')
+ if(p.type==='mesh')a.append(el('p',[p.w,p.d,p.h].join(' × ')+' mm · Local STL mesh. Rigid transforms only. Cuts apply to parametric bodies.'))
+ if(!['sphere','revolve','mesh'].includes(p.type))field('h','Height')
  if(p.points)button(a,'Edit profile',()=>profile(p))
  a.append(el('h4','Position & rotation'))
  for(let k of ['x','y','z','rx','ry','rz'])field(k,k.toUpperCase()+(k.length>1?' °':''))
@@ -270,7 +289,22 @@ function download(content,ext){
  let a=el('a');a.download=design.name+'.'+ext;a.href=URL.createObjectURL(new Blob([content]));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)
 }
 function importDoc(){
- let i=el('input');i.type='file';i.accept='.json';i.onchange=async()=>{let j=JSON.parse(await i.files[0].text());launch({id:uuid(),name:String(j.name||'Imported design').slice(0,90),parts:j.parts})};i.click()
+ let i=el('input');i.type='file';i.accept='.json,.stl';i.multiple=true;i.onchange=async()=>{
+ if(i.files[0].name.toLowerCase().endsWith('.stl')){
+ let arr=[],x=0,y=0,row=0
+ for(let f of i.files){
+ let buffer=await f.arrayBuffer()
+ if(buffer.byteLength<134||buffer.byteLength>18000000||84+50*new DataView(buffer).getUint32(80,true)!==buffer.byteLength)throw Error('Use binary STL files up to 18 MB each.')
+ let bytes=new Uint8Array(buffer),text=''
+ for(let j=0;j<bytes.length;j+=16384)text+=String.fromCharCode(...bytes.subarray(j,j+16384))
+ let g=new STLLoader().parse(buffer);g.computeBoundingBox();let {x:w,y:d,z:h}=g.boundingBox.getSize(new T.Vector3());g.dispose()
+ if(x&&x+w>250){y+=row+8;row=0;x=0}
+ arr.push({...part('mesh',f.name,w,d,h,x+w/2,y+d/2,h/2,arr.length%2?steel:orange),stl:btoa(text)})
+ x+=w+8;row=Math.max(row,d)
+ }
+ launch({id:uuid(),name:i.files[0].name.slice(0,65)+' · STL',parts:arr});return
+ }
+ let j=JSON.parse(await i.files[0].text());launch({id:uuid(),name:String(j.name||'Imported design').slice(0,90),parts:j.parts})};i.click()
 }
 $('export').onclick=()=>{
  let m=dialog('Export design')
@@ -281,18 +315,22 @@ $('export').onclick=()=>{
  if(!list.length)return
  let group=new T.Group()
  try{
- if(ext==='stl'){
+ if(ext==='stl'&&list.some(o=>o.mesh)){
+ for(let o of list)group.add(new T.Mesh(bodyGeometry(o)))
+ group.updateMatrixWorld(true)
+ download(new STLExporter().parse(group,{binary:true}),'stl')
+ }else if(ext==='stl'){
  let shape=list.length===1?list[0].s:B.union(...list.map(o=>o.s))
  group.add(new T.Mesh(geometry(shape)));group.updateMatrixWorld(true)
  download(new STLExporter().parse(group,{binary:true}),'stl')
  }else{
- for(let o of list){let mesh=new T.Mesh(geometry(o.s),new T.MeshStandardMaterial({color:parts[o.i].color}));mesh.name=parts[o.i].name;group.add(mesh)}
+ for(let o of list){let mesh=new T.Mesh(bodyGeometry(o),new T.MeshStandardMaterial({color:parts[o.i].color}));mesh.name=parts[o.i].name;group.add(mesh)}
  if(ext==='glb'){group.scale.setScalar(.001);group.rotation.x=-Math.PI/2;group.updateMatrixWorld(true);download(await new GLTFExporter().parseAsync(group,{binary:true}),'glb')}
  else download(new OBJExporter().parse(group),'obj')
  }
  }finally{clear(group)}
  }
- button(m,'STL · union of visible bodies',()=>meshExport('stl'),'wide')
+ button(m,solids.some(o=>o.mesh)?'STL · visible bodies':'STL · union of visible bodies',()=>meshExport('stl'),'wide')
  if(solids.some(o=>o.i===selected))button(m,'STL · selected body',()=>meshExport('stl',true),'wide')
  for(let ext of ['obj','glb'])button(m,ext.toUpperCase(),()=>meshExport(ext))
  button(m,'PNG',()=>{draw();renderer.domElement.toBlob(b=>download(b,'png'))})
@@ -320,7 +358,7 @@ function login(create=false){
 $('account').onclick=()=>login()
 async function projects(){
  let a=dialog('Your designs')
- button(a,'New design',()=>create(),'dark');button(a,'Import JSON',importDoc)
+ button(a,'New design',()=>create(),'dark');button(a,'Import JSON / STL',importDoc)
  if(!owner)button(a,'Sign in',()=>login())
  let prefix='forma/'+owner+'/',local=Object.keys(localStorage).filter(k=>k.startsWith(prefix)).map(k=>JSON.parse(localStorage.getItem(k))).sort((a,b)=>b.updated-a.updated)
  a.append(el('p',local.length?'On this browser':'No local designs yet.'))
@@ -441,6 +479,7 @@ async function beginLive(e){
 setInterval(check,2400);window.addEventListener('focus',check)
 window.addEventListener('beforeunload',e=>{if(waiting){e.preventDefault();e.returnValue=''}})
 $('ai').onclick=()=>{
+ if(parts.some(p=>p.type==='mesh'))return notify('Local STL projects are not shared with AI. Open a parametric design to connect.')
  let a=dialog('Connect AI')
  a.append(el('p','Add Forma once as a remote MCP connector in Claude or a ChatGPT client that supports custom MCP tools.'))
  let url=input(a,location.origin+'/api/forma');url.readOnly=true;url.onclick=()=>url.select()
