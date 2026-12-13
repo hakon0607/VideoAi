@@ -14,9 +14,9 @@ const duration=()=>Math.max(0,...clips.map(c=>c.at+c.len)),current=()=>clips.fin
 function snapshot(){return {clips:structuredClone(clips),ratio:$('ratio').value}}
 function checkpoint(){past.push(snapshot());if(past.length>70)past.shift();future.length=0}
 function historyMove(a,b){if(!a.length)return;b.push(snapshot());let p=a.pop();clips=p.clips;$('ratio').value=p.ratio;changed()}
-function data(){return {...snapshot(),revision,frames,speech,error,catalog,sources:[...media.values()].map(({src,type,duration})=>({src,type,duration}))}}
+function data(){return {...snapshot(),projectId,revision,frames,speech,error,catalog,sources:[...media.values()].map(({src,type,duration})=>({src,type,duration}))}}
 async function write(d,name,body){let f=await d.getFileHandle(name,{create:true}),w=await f.createWritable();await w.write(body);await w.close()}
-function save(){revision=uid();if(!dir)return;let d=dir,json=JSON.stringify(data()),r=revision;$('state').textContent='Saving…';queue=queue.then(()=>write(d,'framecut.json',json)).then(()=>{if(r===revision)$('state').textContent='Saved locally'}).catch(e=>{$('state').textContent='Save failed';toast(e.message)})}
+function save(){revision=uid();if(!dir)return;let d=dir,json=JSON.stringify(data()),r=revision;$('state').textContent='Saving…';rememberProject(d,projectId,snapshot());queue=queue.then(()=>write(d,'framecut.json',json)).then(()=>{if(r===revision)$('state').textContent='Saved locally'}).catch(e=>{$('state').textContent='Save failed';toast(e.message)})}
 function changed(){stop();error='';resize();save();timeline();inspect();seek(Math.min(t,duration()))}
 function resize(){let [w,h]={'16:9':[1920,1080],'9:16':[1080,1920],'1:1':[1080,1080]}[$('ratio').value];canvas.width=w;canvas.height=h;$('res').textContent=w+' × '+h;$('intro').hidden=!!media.size||!!clips.length}
 function parse(s){
@@ -41,16 +41,26 @@ async function ingest(files,copy=false){
  for(let f of subs){let stem=f.name.replace(/\.(srt|vtt)$/i,''),key=media.has(stem)?stem:[...media.keys()].find(x=>x.replace(/\.[^.]+$/,'')===stem);if(key)speech[key]=parse(await f.text())}
  library();resize()
 }
-async function openFolder(){
+async function openFolder(handle,backup){
  if(!window.showDirectoryPicker)return toast('Use desktop Chrome or Edge for folder access.')
- let d=await showDirectoryPicker({mode:'readwrite'});stop();loading=true
+ let d=handle?.kind==='directory'?handle:await showDirectoryPicker({mode:'readwrite'});stop();loading=true
  try{
  await queue
  let p={},files=[]
  for await(let h of d.values())if(h.kind=='file'){let f=await h.getFile();if(f.name=='framecut.json')p=JSON.parse(await f.text());else files.push(f)}
+ 
+ if(backup){
+ if(p.projectId&&p.projectId!==backup.projectId)throw Error('Choose the matching media folder or an empty folder.')
+ if(p.clips?.length){
+ if(!confirm('Restore the cloud edit? The current edit will be saved as a separate local copy first.'))return
+ await write(d,'framecut-before-restore-'+Date.now()+'.json',JSON.stringify(p))
+ }
+ p=backup
+ }
+ projectId=p.projectId||uid()
  dir=d;for(let m of media.values())URL.revokeObjectURL(m.url);media.clear();clearPlayers();past.length=future.length=0
  speech={};frames=false;id=selected=null;t=0;clips=[];$('name').textContent=d.name;$('ratio').value=p.ratio||'16:9'
- await ingest(files);clips=(p.clips||[]).map(c=>normalize(c,true));changed()
+ await ingest(files);showEditor();clips=(p.clips||[]).map(c=>normalize(c,true));changed()
  if(clips.some(c=>c.kind!='text'&&!media.has(c.src)))toast('Missing source. Restore files and reopen.')
  }finally{loading=false}
 }
@@ -273,22 +283,6 @@ async function loadFont(f){
 font.onchange=async()=>{let f=font.files[0];if(!f)return;await loadFont(f);if(dir){try{await dir.getFileHandle(f.name)}catch(e){if(e.name=='NotFoundError')await write(dir,f.name,f)}}save();inspect();close();toast('Font added to title styles')}
 for(let [title,url] of Object.entries({'Google Fonts':'fonts.google.com','Fontshare':'www.fontshare.com','The League of Moveable Type':'www.theleagueofmoveabletype.com','Pexels · Footage':'www.pexels.com/videos/','Pixabay · Video':'pixabay.com/videos/','Unsplash · Photos':'unsplash.com','Mixkit · Motion':'mixkit.co/free-stock-video/','Wikimedia Commons':'commons.wikimedia.org','LottieFiles · Animations':'lottiefiles.com/free-animations','SVG Repo':'www.svgrepo.com','Freesound · Effects':'freesound.org','Mixkit · Effects':'mixkit.co/free-sound-effects/','NASA · Images':'images.nasa.gov','YouTube · Audio Library':'studio.youtube.com','Pixabay · Music':'pixabay.com/music/','Free Music Archive':'freemusicarchive.org','Incompetech':'incompetech.com/music/royalty-free/','Musopen':'musopen.org/music/'})){
  let a=el('a',title+' ↗');a.href='https://'+url;a.target='_blank';a.rel='noopener noreferrer';$('links').append(a)
-}
-$('cloud').onclick=async()=>{
- let a=modal('Workspace preferences'),{url,key}=await (await fetch('./config.json')).json()
- a.append(el('p','Projects and media stay in your local folder. Only your default aspect ratio can sync.'))
- if(!url||!key){a.append(el('p','Account sync is not configured. You can use every editing tool locally.'));return}
- let email=el('input'),password=el('input'),info=el('p');email.placeholder='Email';password.placeholder='Password';password.type='password';a.append(email,password,info)
- async function auth(route,body,token){
- let r=await fetch(url+'/auth/v1/'+route,{method:token?'PUT':'POST',headers:{apikey:key,'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:JSON.stringify(body)}),j=await r.json();if(!r.ok)throw Error(j.msg||j.message||j.error_description);return j}
- for(let signup of [false,true])btn(signup?'Create account':'Sign in',async()=>{
- try{let res=await auth(signup?'signup':'token?grant_type=password',{email:email.value,password:password.value})
- if(!res.access_token){info.textContent='Check your email to confirm.';return}
- a.replaceChildren(el('p','Signed in as '+res.user.email))
- btn('Sync current ratio',async()=>{await auth('user',{data:{ratio:$('ratio').value}},res.access_token);close();toast('Preference saved')},a)
- if(res.user.user_metadata?.ratio)btn('Load saved ratio',()=>{$('ratio').value=res.user.user_metadata.ratio;changed();close()},a)
- }catch(e){info.textContent=e.message}
- },a)
 }
 library();inspect();timeline();draw()
 

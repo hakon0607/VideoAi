@@ -1,7 +1,29 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Framecut · Studio</title>
 <link rel="stylesheet" href="style.css">
-<body>
-<header><strong><i></i>Framecut</strong><button id="folder">Open folder</button><span id="name">Untitled film</span><div class="flex"></div><small id="state">Local only</small><button id="cloud">Account</button><button id="bridge">✳ Claude</button><button class="blue" id="export">Export ↗</button></header>
+<body><div id="welcome">
+<nav><strong><i></i>Framecut</strong><div class="flex"></div><button id="signin">Sign in</button><button class="ink" id="try">Try it free ↗</button></nav>
+<div id="hero">
+<div class="pitch"><span>FRAMECUT STUDIO</span>
+<h1>Your footage.<br><em>Your final cut.</em></h1>
+<p>Edit video in your browser, from the first rough cut to the final frame. Work by hand or connect Claude Desktop to help shape your story.</p>
+<button class="ink" id="launch">Try it free &nbsp; →</button><button id="join">Create account</button>
+<small>No account needed to try it. Best in desktop Chrome or Edge.</small></div>
+<div class="sample" aria-label="Illustration of the Framecut timeline">
+<div class="mock"><div class="row"><span>● ● ●</span> Alpine escape <span>Export ↗</span></div>
+<svg viewBox="0 0 600 330" role="img" aria-label="Sunrise over layered blue mountains">
+<defs><linearGradient id="dawn" x2="0" y2="1"><stop stop-color="#849eee"/><stop offset=".51" stop-color="#ffccaa"/><stop offset="1" stop-color="#e67d79"/></linearGradient><linearGradient id="hill" x2="0" y2="1"><stop stop-color="#536197"/><stop offset="1" stop-color="#242b56"/></linearGradient></defs>
+<path fill="url(#dawn)" d="M0 0H600V330H0Z"/><circle cx="410" cy="147" r="51" fill="#ffefcb"/>
+<path fill="#9b8caa" d="M0 172L80 86L117 115L138 110L212 170L265 142L292 150L325 127L403 188L484 144L520 160L600 107V330H0"/>
+<path fill="url(#hill)" d="M0 132L45 157L122 135L145 155L176 152L268 218L314 194L330 202L430 157L460 167L542 119L563 128L600 98V330H0"/>
+<path fill="#29335d" d="M0 167L51 176L82 199L135 209L215 241L324 246L433 198L467 203L600 154V330H0"/>
+<path fill="#151d3b" d="M0 216L76 226L137 253L246 273L313 264L387 269L485 231L547 220L600 196V330H0"/>
+<text x="300" y="189" fill="white" text-anchor="middle" font-size="41" font-weight="800" letter-spacing="10">ALPINE</text>
+</svg><div class="row"><span>00:08 / 00:24</span>▶<span>16:9</span></div><div class="tracks"><div>Opening title</div><div>Ridge</div><div>Summit</div><div>Descent</div><div>Wind &amp; ambience</div></div></div></div></div>
+<div id="benefits"><div><b>Keep your media local</b><p>Originals and exports stay on your computer.</p></div><div><b>Pick up where you left off</b><p>Sign in to back up timelines, captions and file names. Keep your source folder safe.</p></div><div><b>Cut with Claude</b><p>Connect the optional desktop tools to edit from transcripts and selected frames.</p></div></div>
+</div>
+<div id="workspace" hidden><nav><strong><i></i>Framecut</strong><div class="flex"></div><span id="identity"></span><button id="leave"></button></nav><div id="board"><div class="row"><h1>My projects</h1><button id="openProject" class="ink">＋ Open folder</button></div><p id="hint"></p><div id="cards"></div></div></div>
+
+<header><strong><i></i>Framecut</strong><button id="folder">Open folder</button><span id="name">Untitled film</span><div class="flex"></div><small id="state">Local only</small><button id="cloud">Projects</button><button id="bridge">✳ Claude</button><button class="blue" id="export">Export ↗</button></header>
 <main><aside><div class="row"><b>Library</b><button id="import">＋ Add</button></div><input hidden id="files" multiple type="file" accept="video/*,audio/*,image/*,.srt,.vtt"><button id="stock">⌕ &nbsp; Browse stock media</button><div id="list"></div><details><summary>Creative resources</summary><p>Explore collections in a new tab. Import downloaded assets with Add. Check each item's license.</p><div id="links"></div></details></aside>
 <section><div class="row"><select id="ratio"><option>16:9</option><option>9:16</option><option>1:1</option></select><small id="res">1920 × 1080</small></div>
 <div id="monitor"><canvas id="screen" width="1920" height="1080"></canvas>
@@ -9,4 +31,4 @@
 <div class="controls"><button id="home">|◀</button><button id="play">▶</button><output id="clock"></output><button id="full">⛶</button></div></section>
 <aside id="inspect"></aside></main>
 <footer><div class="row"><div><button id="undo" title="Undo">↶</button><button id="redo" title="Redo">↷</button><button id="split">Split</button><button id="addtext">＋ Title</button><button id="more">Edit ▾</button></div><small id="status"></small><input id="scale" type="range" min="2" max="130" value="35" aria-label="Timeline scale"></div><div id="scroll"><div id="timeline"></div></div></footer>
-<dialog id="modal"><button id="close">×</button><article></article></dialog><div id="toast" hidden></div><script src="app.js"></script><script src="stock.js"></script></body></html>
+<dialog id="modal"><button id="close">×</button><article></article></dialog><div id="toast" hidden></div><script src="app.js"></script><script src="stock.js"></script><script src="workspace.js"></script></body></html>
