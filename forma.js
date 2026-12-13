@@ -134,7 +134,7 @@ gizmo.addEventListener('dragging-changed',e=>{
 })
 renderer.domElement.addEventListener('pointerdown',e=>{down=[e.clientX,e.clientY];dragging=!!gizmo.dragging})
 renderer.domElement.addEventListener('pointerup',e=>{
- if(home||dragging||!down||Math.hypot(e.clientX-down[0],e.clientY-down[1])>4)return
+ if(waiting||home||dragging||!down||Math.hypot(e.clientX-down[0],e.clientY-down[1])>4)return
  let r=view.getBoundingClientRect(),ray=new T.Raycaster()
  ray.setFromCamera({x:2*(e.clientX-r.left)/r.width-1,y:1-2*(e.clientY-r.top)/r.height},camera)
  selected=ray.intersectObjects(objects.children)[0]?.object.userData.index??-1;refresh()
@@ -342,19 +342,104 @@ function review(raw){
  button(a,'Open as copy',()=>create(items,design.name.slice(0,77)+' copy'))
  for(let p of items)a.append(el('p',(p.cut?'− ':'+ ')+p.name+' · '+p.type+' · '+[p.x,p.y,p.z].join(', ')+' mm'))
 }
-async function check(){
- if(!waiting||checking||home||document.hidden||$('modal').open)return
- if(waiting.expiry<Date.now()||waiting.revision!==revision){waiting=null;$('ai').textContent='✳ Connect AI';notify('Design changed or link expired. Copy a fresh brief.');return}
- checking=true
- let w=waiting
- try{
- let {edit}=await api('receive',{receipt:w.receipt})
- if(edit&&waiting===w&&revision===w.revision&&!$('modal').open){
- waiting=null;$('ai').textContent='✳ Connect AI';review(edit);api('ack',{receipt:w.receipt}).catch(()=>{})
- }
- }catch(e){notify(e.message)}finally{checking=false}
+const livePanel=el('aside');livePanel.id='livePanel';livePanel.hidden=true
+$('inspector').after(livePanel)
+function lockLive(on){
+ document.body.classList.toggle('live',on)
+ for(const node of document.querySelectorAll('header, main > aside:first-of-type, .dock, #inspector'))node.inert=on
+ livePanel.hidden=!on
 }
-setInterval(check,20000);window.addEventListener('focus',check)
+function liveUI(){
+ const w=waiting;if(!w)return
+ const total=w.events.length
+ let title=w.error|| (w.paused?'Preview paused':w.done&&w.at===total?'Model ready':!total?'Waiting for Claude':'Building model')
+ livePanel.replaceChildren(el('b','●  LIVE MODELING'),el('h3',title),el('p','Step '+w.at+' of '+total+' received · '+parts.length+' features'))
+ if(!total&&!w.done){
+ livePanel.append(el('p','Paste the private message into Claude and add your request. Keep this tab open.'))
+ button(livePanel,'Copy message again',()=>copyLive(w))
+ }
+ let actions=el('div');livePanel.append(actions)
+ if(!w.done||w.at<total){
+ button(actions,w.paused?'Resume preview':'Pause preview',()=>{
+ w.paused=!w.paused;liveUI();playEvents()
+ })
+ }
+ if(!w.done)button(actions,'Stop',()=>{w.done=true;w.paused=true;w.events.length=w.at;w.error='Stopped';revoke(w);liveUI()})
+ if(w.at)button(actions,'Keep this version',()=>endLive(true),'dark')
+ button(actions,'Discard',()=>endLive(false))
+ livePanel.append(el('p','Orbit and zoom freely. Select a step to pause and inspect it. The original stays saved until you keep a version.'))
+ const log=el('div','','steps');livePanel.append(log)
+ for(let i=total;i>=0;i--){
+ let label=i?w.events[i-1].label:'Original design'
+ button(log,(i===w.at?'● ':'')+i+'  '+label,()=>{w.paused=true;preview(i)},i===w.at?'active':'')
+ }
+}
+function preview(n){
+ const w=waiting,previous=parts
+ try{
+ let next=clone(w.base)
+ for(const e of w.events.slice(0,n))next.splice(e.index,e.remove,...e.parts)
+ parts=valid(next);build()
+ if(n&&objects.children.length&&!w.fitted){fit(camera.position.clone().sub(orbit.target).toArray());w.fitted=true}
+ w.at=n;w.error=''
+ }catch(e){parts=previous;build();w.paused=true;w.error='Cannot show step '+n+': '+e.message}
+ liveUI()
+}
+function playEvents(){
+ const w=waiting
+ if(!w||w.paused||w.timer||document.hidden||w.at>=w.events.length)return
+ preview(w.at+1)
+ w.timer=setTimeout(()=>{w.timer=null;if(waiting===w)playEvents()},500)
+}
+function revoke(w){
+ if(w.closed)return
+ w.closed=true
+ api('liveStop',{receipt:w.receipt}).catch(()=>{w.closed=false;notify('Preview closed. Remote access expires with the ticket.')})
+}
+function endLive(keep){
+ const w=waiting
+ clearTimeout(w.timer);waiting=null;revoke(w);lockLive(false)
+ selected=-1
+ if(keep){history.push(w.base);if(history.length>60)history.shift();redo=[];save();refresh();notify('Design saved. Undo restores the original.')}
+ else{parts=w.base;build();fit();notify('Original design restored.')}
+}
+async function check(){
+ let w=waiting
+ if(!w||document.hidden)return
+ playEvents()
+ if(checking||w.done)return
+ if(Date.now()>=w.expiry){w.done=true;w.error='Session expired';revoke(w);liveUI();return}
+ checking=true
+ try{
+ const j=await api('liveRead',{receipt:w.receipt,offset:w.events.length,etag:w.etag})
+ if(waiting!==w||w.done)return
+ if(w.error==='Reconnecting…'){w.error='';liveUI()}
+ if(!j.same){
+ w.etag=j.etag;w.events.push(...j.events);w.done=j.done
+ liveUI();playEvents()
+ if(w.done)revoke(w)
+ }
+ }catch(e){if(w===waiting&&!w.done){w.error='Reconnecting…';liveUI()}}
+ finally{checking=false}
+}
+async function copyLive(w){
+ const brief='Use the Forma MCP connector with this private ticket: '+w.ticket+'\nCall read_model first. Build LIVE: make sequential model_step calls starting at step 1, one per visible design operation (base, cavity, holes, details etc). Do not batch an entire design or use send_model. Give each step a short descriptive label. Check the response before continuing, preserve existing features unless requested, and end with finish_model. If model_step is missing, tell me to refresh the Forma connector. Units mm, Z up. My request: '
+ try{await navigator.clipboard.writeText(brief);notify('Copied. Paste into Claude and add your request.')}
+ catch{let a=dialog('Copy this message into Claude'),q=el('textarea');q.value=brief;a.append(q);q.select()}
+}
+async function beginLive(e){
+ let b=e.currentTarget,rev=revision,account=owner
+ b.disabled=true;b.textContent='Connecting…'
+ try{
+ await flush()
+ let w=await api('liveStart',{...design,project:{parts}})
+ if(rev!==revision||account!==owner||waiting||!b.isConnected||!$('modal').open){revoke(w);return}
+ waiting={...w,base:parts,events:[],at:0,paused:false,done:false}
+ selected=-1;close();lockLive(true);refresh();liveUI();await copyLive(waiting)
+ }finally{b.disabled=false;b.textContent='Start live & copy message'}
+}
+setInterval(check,2400);window.addEventListener('focus',check)
+window.addEventListener('beforeunload',e=>{if(waiting){e.preventDefault();e.returnValue=''}})
 $('ai').onclick=()=>{
  let a=dialog('Connect AI')
  a.append(el('p','Add Forma once as a remote MCP connector in Claude or a ChatGPT client that supports custom MCP tools.'))
@@ -364,13 +449,8 @@ $('ai').onclick=()=>{
  }
  button(a,'Copy MCP URL',()=>copy(url.value))
  if(owner){
- a.append(el('p','The private brief grants 30 minutes of access to read this design and propose one replacement. Keep this tab open.'))
- button(a,'Copy AI message',async()=>{
- await flush()
- let w=await api('cadInvite',{...design,project:{parts}})
- waiting={...w,revision};$('ai').textContent='✳ Waiting'
- await copy('Use Forma read_model and then send_model once with this private ticket: '+w.ticket+'. Preserve features unless requested. Use mm and Z up. My request: ')
- },'dark')
+ a.append(el('p','Watch Claude build your design step by step. Paste the message into Claude and add your request. Your private link grants access to this preview for 30 minutes.'))
+ button(a,'Start live & copy message',beginLive,'dark')
  }else button(a,'Sign in for live editing',()=>login())
  a.append(el('p','Without a connector, copy the design brief into your AI chat and paste its JSON reply below.'))
  button(a,'Copy manual brief',()=>copy('Return JSON only as {"parts":[...]}. Each item needs name,type (box/cylinder/sphere/sketch/revolve), w,d,h positive mm, x,y,z center in mm (Z up), rx,ry,rz degrees, radius for box edge rounding, color hex, cut boolean subtracts from earlier solids. Cylinder/sphere diameter w. Sketch points [[x,y],...] extruded height h. Revolve points [radius,z]. Maximum 150 features. Current model: '+JSON.stringify({parts})+' Request: '))
@@ -378,7 +458,7 @@ $('ai').onclick=()=>{
  button(a,'Review JSON',()=>{try{review(JSON.parse(q.value.slice(q.value.indexOf('{'),q.value.lastIndexOf('}')+1)))}catch(e){notify(e.message)}})
 }
 window.addEventListener('keydown',e=>{
- if(home||$('modal').open||e.target.matches('input,textarea,select'))return
+ if(waiting||home||$('modal').open||e.target.matches('input,textarea,select'))return
  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();$(e.shiftKey?'redo':'undo').click()}
  if(e.key==='Delete')remove()
  if(e.key==='Escape'){selected=-1;refresh()}
