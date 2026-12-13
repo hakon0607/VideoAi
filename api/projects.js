@@ -1,4 +1,4 @@
-import {get,put,list} from '@vercel/blob'
+import {get,put,list,del} from '@vercel/blob'
 import {randomBytes,scrypt,createHmac,timingSafeEqual} from 'node:crypto'
 import {promisify} from 'node:util'
 const mac=value=>createHmac('sha256',process.env.BLOB_READ_WRITE_TOKEN).update('framecut/v1/'+value).digest('hex')
@@ -34,6 +34,17 @@ export default async function handler(req,res){
  return res.json({account:user})
  }
  if(!account||account!==user)return fail('Sign in again to access this workspace.',401)
+ if(action==='invite'){
+ const nonce=randomBytes(16).toString('hex'),expiry=Date.now()+1800000,base=nonce+'.'+expiry
+ return res.json({ticket:base+'.'+mac('deliver/'+base),receipt:base+'.'+mac('receive/'+account+'/'+base),expiry})
+ }
+ if(action==='receive'||action==='ack'){
+ const [nonce,expiry,sig]=String(req.body.receipt).split('.')
+ if(!/^[a-f0-9]{32}$/.test(nonce)||!/^\d{13}$/.test(expiry)||Number(expiry)<Date.now()||!sig||!equal(sig,mac('receive/'+account+'/'+nonce+'.'+expiry)))return fail('Expired connection.')
+ const path='inbox/'+nonce+'.json'
+ if(action==='ack'){await del(path);return res.json({ok:true})}
+ return res.json({edit:await read(path)})
+ }
  const prefix='edits/'+account+'/'
  if(action==='list'){
  let cursor,projects=[]

@@ -248,7 +248,7 @@ window.onkeydown=e=>{
  if((e.metaKey||e.ctrlKey)&&e.key=='z'){e.preventDefault();$(e.shiftKey?'redo':'undo').click()}
 }
 
-$('bridge').onclick=()=>{
+function legacyBridge(){
  let a=modal('Connect Claude Desktop')
  a.append(el('p','1. Open a dedicated folder with your source files. Use Chrome or Edge on your PC. Install Python 3.10–3.12 and enable PATH.'))
  let link=el('a','Download local tools (.zip)','blue');link.href='./Framecut-Tools.zip';link.download='Framecut-Tools.zip';a.append(link)
