@@ -1,1 +1,1 @@
-{"name":"framecut-studio","private":true,"type":"module","dependencies":{"@vercel/blob":"latest"}}
+{"name":"forma-studio","private":true,"type":"module","scripts":{"build":"node build.js"},"dependencies":{"@vercel/blob":"latest","three":"0.180.0","@jscad/modeling":"^2.12.0","esbuild":"0.25.10"}}

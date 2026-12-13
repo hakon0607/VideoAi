@@ -1,3 +1,6 @@
+# Forma CAD
+Run npm install and npm run build. Serve dist for local geometry. Account features and remote MCP require the Vercel functions and private Blob store. Forma lives at /, with a separate /api/forma MCP endpoint. Open /framecut.html for the prior video editor. Local and cloud CAD saves use separate namespaces. Export editable JSON for portable backups. Rotations are degrees, coordinates are mm and Z is up. Box rounding is uniform. Cutters subtract from all earlier visible solids. Components are approximate layout proxies. Profiles must be simple polygons. STL merges visible geometry. No STEP or constrained assembly solver.
+
 # Framecut Studio
 Static editor for desktop Chromium. Use the hosted site or run python -m http.server 8000 --bind 127.0.0.1 here and open http://localhost:8000. Never serve a media folder.
 

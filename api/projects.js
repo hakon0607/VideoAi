@@ -34,6 +34,30 @@ export default async function handler(req,res){
  return res.json({account:user})
  }
  if(!account||account!==user)return fail('Sign in again to access this workspace.',401)
+ if(action==='cadInvite' || action==='cadSave' || action==='cadList' || action==='cadLoad'){
+ const prefix='forma/'+account+'/'
+ if(action==='cadList'){
+ let cursor,projects=[]
+ do{
+ const batch=await list({prefix,cursor,limit:500})
+ for(const b of batch.blobs){
+ const [key,title]=b.pathname.slice(prefix.length).split('.')
+ projects.push({id:key,name:Buffer.from(title,'base64url').toString(),updated:+new Date(b.uploadedAt)})
+ }
+ cursor=batch.hasMore?batch.cursor:undefined
+ }while(cursor)
+ return res.json({projects})
+ }
+ if(!/^[a-f0-9-]{36}$/.test(id)||typeof req.body.name!=='string'||!req.body.name||req.body.name.length>100)return fail('Invalid design.')
+ const path=prefix+id+'.'+Buffer.from(req.body.name).toString('base64url')+'.json'
+ if(action==='cadLoad')return res.json({project:await read(path)})
+ if(!Array.isArray(project?.parts)||project.parts.length>150||JSON.stringify(project).length>250000)return fail('Invalid design or project too large.')
+ await put(path,JSON.stringify({parts:project.parts,id,name:req.body.name}),{...opts,allowOverwrite:true})
+ if(action==='cadSave')return res.json({ok:true})
+ const nonce=randomBytes(16).toString('hex'),expiry=Date.now()+1800000,base=nonce+'.'+expiry
+ const ref=Buffer.from(path).toString('base64url')
+ return res.json({ticket:base+'.'+ref+'.'+mac('cad/'+base+'.'+ref),receipt:base+'.'+mac('receive/'+account+'/'+base),expiry})
+ }
  if(action==='invite'){
  const nonce=randomBytes(16).toString('hex'),expiry=Date.now()+1800000,base=nonce+'.'+expiry
  return res.json({ticket:base+'.'+mac('deliver/'+base),receipt:base+'.'+mac('receive/'+account+'/'+base),expiry})
